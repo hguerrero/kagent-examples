@@ -72,9 +72,9 @@ The adapter turns OpenClaw's native file helper off, because it fails under gVis
 
 OpenClaw keeps a lease on `/data/openclaw` and recovers it from a dead process by host name and start time. Inside a Substrate actor the host name is stable and this works. It can fail if you run the image somewhere else with a different host name each start: wait five minutes for the lease to expire, or start the container with a fixed `--hostname`.
 
-## A task sits in `INPUT_REQUIRED` and `approve.sh` finds nothing
+## A task sits in `INPUT_REQUIRED` and the pending-task command prints `null`
 
-`approve.sh` looks up the session in the agent named by `AGENT`, which defaults to `openclaw`. If your agent has another name, set it: `AGENT=<name> ./scripts/approve.sh <session>`. It also needs the controller port-forward from the README.
+The [approval steps](README.md#approving-commands) look up the session in the agent named in the `A2A` URL (`.../agents/kagent/openclaw`). If your agent has another name, change it there. The commands also need the controller port-forward from the README: a `curl: (7)` error means it is not running.
 
 A task is only pending when `OPENCLAW_EXEC_MODE` is `ask` or `auto`, and only for a command that is not on OpenClaw's allowlist. In `ask` mode OpenClaw also refuses some forms outright, such as a command with a redirection (`>`), without asking. Try a plain command like `hostname`.
 
@@ -95,8 +95,9 @@ Check what the gateway publishes, and what kagent discovered:
 ```bash
 kubectl -n agentgateway-system get agentgatewaypolicy,agentgatewaybackend,httproute
 kubectl get remotemcpserver sre-tools -n kagent -o jsonpath='{.status.discoveredTools[*].name}'
-python3 scripts/mcp-list.py http://127.0.0.1:18091/mcp
 ```
+
+Then list the tools the gateway publishes with the `mcp_list` function in [Tools through agentgateway](README.md#tools-through-agentgateway), against `http://127.0.0.1:18091/mcp`.
 
 A tool the policy does not match is missing from the list on purpose. OpenClaw names a tool after the server and the tool, in camel case, as in `k8sGetPodLogs`. A new session picks up a template change. An existing session keeps the revision it started with.
 
@@ -110,13 +111,23 @@ kubectl logs -n kagent deploy/kagent-default --tail=3000 | grep "memory limit"
 
 kagent 1.0 limits every actor to 1 CPU and 1 GiB, and the OpenClaw gateway needs about 1 GB, more while it recovers a session after a restore. Raise `config.runtimeDefaults` as in the [Quickstart](README.md#quickstart), then **delete and re-create the Harness, AgentTemplate, and Agent**: an Agent keeps the limit it was compiled with, so a new default does not reach it. Check the limit the actor got in the same log line.
 
+## The agent is never `READY`, and the condition says `GoldenActorCrashed`
+
+The actor started and the adapter exited. Read the worker log for the reason:
+
+```bash
+kubectl logs -n ate-system ds/atelet --tail=200 | grep -E "KAGENT_|bootstrap|wakeup probe"
+```
+
+`a valid agent configuration is required` or `KAGENT_CONFIG_JSON` means the image holds an adapter built for kagent 1.0.0-rc2 or earlier. From 1.0.0-rc3, kagent passes a descriptor in `KAGENT_BOOTSTRAP_JSON` and the adapter must fetch its configuration from the controller. Build the image from this repo, push it, and put the new digest in `openclaw.yaml`. The `wakeup probe ... never returned 200` line that follows is the same failure seen from the worker.
+
 ## An approval fails with `runtime has no parked turn to continue`
 
-The image is built for kagent 1.0.0-alpha7, whose adapter kept the parked turn in memory. kagent 1.0.0-rc2 suspends the actor with only its volumes, so the memory is gone when you answer. Build the image from this repo, which restores the turn from `/data/adapter/pending.json`.
+The image is built for kagent 1.0.0-alpha7, whose adapter kept the parked turn in memory. kagent 1.0.x suspends the actor with only its volumes, so the memory is gone when you answer. Build the image from this repo, which restores the turn from `/data/adapter/pending.json`.
 
-## `approve.sh` fails with `this version is not supported: requested "0.3", served "1.0"`
+## An approval call fails with `this version is not supported: requested "0.3", served "1.0"`
 
-The controller serves A2A 1.0 and the request did not say so. The scripts in this repo send `A2A-Version: 1.0`. Add the header if you call the endpoint yourself.
+The controller serves A2A 1.0 and the request did not say so. The `curl` commands in the README send `A2A-Version: 1.0`. Add the header if you call the endpoint another way.
 
 ## OpenClaw is slow, or reports `memory pressure: critical`
 

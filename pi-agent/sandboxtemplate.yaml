@@ -6,7 +6,7 @@ metadata:
 spec:
   workload:
     # Example only: the maintainer's test image. Build and push your own and replace this digest (see the README).
-    image: hguerrero0/pi-agent@sha256:f76ca835c1304c5a34c48381684e7c72e0f2adb00e9c536e53ffff9e17aee848
+    image: hguerrero0/pi-agent@sha256:a81e359f0ead5c7c578697f8b79a8f02c896b08ce9c4f41253b9cecd154a4ce7
   env:
     - name: LANG
       value: C.UTF-8

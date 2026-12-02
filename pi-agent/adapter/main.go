@@ -31,6 +31,7 @@ import (
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/kagent-dev/kagent/go/adk/pkg/app"
+	"github.com/kagent-dev/kagent/go/adk/pkg/bootstrap"
 	"github.com/kagent-dev/kagent/go/adk/pkg/config"
 	apia2a "github.com/kagent-dev/kagent/go/api/a2a"
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
@@ -38,11 +39,9 @@ import (
 )
 
 const (
-	agentCardEnv = "KAGENT_AGENT_CARD_JSON" // rendered by kagent from the AgentTemplate
-	configEnv    = "KAGENT_CONFIG_JSON"     // the configuration kagent compiled for this actor
-	dataDir      = "/data"                  // durable directory in the actor
-	privatePort  = "80"                     // fixed by the kagent A2A contract
-	piStartup    = 90 * time.Second         // time allowed for Pi to answer its first command
+	dataDir     = "/data"          // durable directory in the actor
+	privatePort = "80"             // fixed by the kagent A2A contract
+	piStartup   = 90 * time.Second // time allowed for Pi to answer its first command
 )
 
 // piEvent is the subset of Pi's RPC JSONL output that the adapter needs.
@@ -330,11 +329,18 @@ func (e *piExecutor) Cancel(_ context.Context, ec *a2asrv.ExecutorContext) iter.
 }
 
 func main() {
-	// kagent compiles the runtime settings (the control-plane URL, the log
-	// level) into KAGENT_CONFIG_JSON and passes them in the environment.
+	// kagent no longer passes the compiled configuration and the agent card in
+	// the environment. It passes a small descriptor in KAGENT_BOOTSTRAP_JSON.
+	// FromEnvironment fetches the bundle it names from the controller on the
+	// first start, and keeps it under /data/kagent/bootstrap for later starts.
+	bundle, err := bootstrap.FromEnvironment(context.Background(), os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "could not load the kagent bootstrap configuration:", err)
+		os.Exit(1)
+	}
 	var compiled configv1.ADKConfig
-	if err := config.Unmarshal([]byte(os.Getenv(configEnv)), &compiled); err != nil {
-		fmt.Fprintln(os.Stderr, "a valid kagent configuration is required in "+configEnv+":", err)
+	if err := config.Unmarshal(bundle.ConfigJson, &compiled); err != nil {
+		fmt.Fprintln(os.Stderr, "a valid kagent configuration is required in the bootstrap bundle:", err)
 		os.Exit(1)
 	}
 	runtime := config.ProcessConfig(&compiled)
@@ -345,10 +351,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// kagent renders the agent card from the AgentTemplate and passes it in.
+	// The bundle also carries the agent card kagent rendered from the AgentTemplate.
 	var card a2atype.AgentCard
-	if err := json.Unmarshal([]byte(os.Getenv(agentCardEnv)), &card); err != nil || strings.TrimSpace(card.Name) == "" {
-		logger.Error("a valid agent card is required", "env", agentCardEnv, "error", err)
+	if err := json.Unmarshal(bundle.AgentCardJson, &card); err != nil || strings.TrimSpace(card.Name) == "" {
+		logger.Error("a valid agent card is required in the bootstrap bundle", "error", err)
 		os.Exit(1)
 	}
 

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Problems you may hit while running Claude Code on kagent 1.x and Agent Substrate, and how to check them. The commands assume the `kagent` namespace and the `kagent-default` worker pool from the [README](README.md). Items marked *(source)* come from reading the kagent `v1.0.0-alpha7` code (not re-read for rc2) and were not triggered during testing.
+Problems you may hit while running Claude Code on kagent 1.x and Agent Substrate, and how to check them. The commands assume the `kagent` namespace and the `kagent-default` worker pool from the [README](README.md). Items marked *(source)* come from reading the kagent `v1.0.0-alpha7` code (not re-read for 1.0.x) and were not triggered during testing.
 
 ## The agent is not `READY`
 
@@ -10,7 +10,7 @@ kubectl get agent claude -n kagent -o jsonpath='{range .status.conditions[*]}{.t
 
 - `ActorTemplate golden snapshot` pending: normal for the first minute or two after you create or change the Harness. Wait for it.
 - `ResolvedRefs=False`: a name in `claude.yaml` does not match. Check that `anthropic-model-config`, `claude-template`, and `claude-harness` exist in `kagent`.
-- The image reference is a tag, not a digest. Substrate rejects a tag alone, because a revision must be reproducible. Use the `@sha256:` form from `docker buildx imagetools inspect ghcr.io/kagent-dev/kagent/claude-harness:1.0.0-rc2`. The tag has no `v` in front (`v1.0.0-rc2` does not exist). *(source)*
+- The image reference is a tag, not a digest. Substrate rejects a tag alone, because a revision must be reproducible. Use the `@sha256:` form from `docker buildx imagetools inspect ghcr.io/kagent-dev/kagent/claude-harness:1.0.1`. The tag has no `v` in front (`v1.0.1` does not exist). *(source)*
 
 ## The template or Harness is rejected at compile time
 
@@ -33,16 +33,11 @@ Sessions stuck in `RUNNING` never suspend and keep using capacity. Delete stale 
 
 ## The CLI says `Claude requires approval before calling ...` and stops
 
-This is not an error. `requireApproval: true` paused the task and it is waiting for you. The actor is `ACTOR_STATE_PAUSED` and holds no worker. Look at what is pending, then answer it in the kagent UI or with the script:
+This is not an error. `requireApproval: true` paused the task and it is waiting for you. The actor is suspended and holds no worker. Look at what is pending, then answer it in the kagent UI or with the `curl` steps in [GitHub push with approval](README.md#github-push-with-approval) (steps 3 to 5).
 
-```bash
-./scripts/approve.sh $SESSION_ID pending
-./scripts/approve.sh $SESSION_ID          # approve; or: reject "reason"
-```
+If the pending-task command prints `null`, the task is not waiting: it already finished, or it is still working. Check the state with `kubectl ate get actors --atespace kagent`.
 
-`no pending approval in session ...` means the task is not waiting: it already finished, or it is still working. Check the state with `kubectl ate get actors --atespace kagent`.
-
-The script needs the controller port-forward (`kubectl port-forward -n kagent svc/kagent-controller 8083:8083`). A `curl: (7)` error means the port-forward is not running.
+The `curl` commands need the controller port-forward (`kubectl port-forward -n kagent svc/kagent-controller 8083:8083`). A `curl: (7)` error means the port-forward is not running.
 
 ## The GitHub MCP server is not accepted, or it lists no tools
 

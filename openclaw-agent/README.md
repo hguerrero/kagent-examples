@@ -4,9 +4,9 @@ Run [OpenClaw](https://openclaw.ai) on [kagent](https://kagent.dev) 1.x and Agen
 
 This is the kagent 1.x version of the setup in Tom O'Rourke's post, [Running OpenClaw 2.0 as a kagent AgentHarness on Agent Substrate](https://mastertheagent.com/solo/agent-harness-openclaw-kind/), which used kagent 0.10.1. kagent 1.0 removed `AgentHarness` and its `openclaw` backend with no replacement, so this example runs OpenClaw as a bring-your-own `Harness` instead, behind a small adapter. It is part of [kagent-examples](../README.md). The other bring-your-own example, [`pi-agent`](../pi-agent/), uses the same pattern for a different agent.
 
-> **Build your own image.** `openclaw.yaml` points at `hguerrero0/openclaw-agent:1.0.0-rc2`, pinned by digest. That is the maintainer's image. It is there as an example of the reference format and for the maintainer's own tests that check these instructions, and it can change or disappear without notice. Build the image from this repo, push it to a registry you control, and put its digest in the manifest before you apply it. See [Build and push your image](#build-and-push-your-image).
+> **Build your own image.** `openclaw.yaml` points at `hguerrero0/openclaw-agent:1.0.1`, pinned by digest. That is the maintainer's image, built from this repo for kagent 1.0.1 (amd64 and arm64). It is there as an example of the reference format and for the maintainer's own tests that check these instructions, and it can change or disappear without notice. Build the image from this repo, push it to a registry you control, and put its digest in the manifest before you apply it. See [Build and push your image](#build-and-push-your-image).
 
-> **Status on kagent 1.0.0-rc2.** The adapter is ported and runs on rc2 (see [Tested with](#tested-with)). The alpha7 image that earlier revisions of this example used stops at start-up on rc2.
+> **Status on kagent 1.0.1.** The adapter in this repo is ported to 1.0.1 and ran end to end on it (see [Tested with](#tested-with)). Images built for alpha7 and rc2 stop at start-up on 1.0.1, so rebuild any image you built earlier.
 
 ## What maps to what
 
@@ -51,10 +51,7 @@ flowchart LR
 | `sre-lab.yaml` | A namespace with three healthy workloads and four broken ones |
 | `tools-gateway.yaml` | A `Gateway`, a backend for `kagent-tools`, and a policy that publishes four read tools |
 | `sre-tools.yaml` | The gateway as a `RemoteMCPServer`, and the template updated to use it |
-| `scripts/smoke-test.sh` | Runs a turn, waits for suspend, resumes, and checks recall and the file |
-| `scripts/sre-test.sh` | Investigates `sre-lab` through the four tools, then asks for a change it has no tool for |
-| `scripts/approve.sh` | Approves, rejects, or lists pending approvals for a session |
-| `scripts/mcp-list.py` | Lists the tools an MCP server publishes |
+| `scripts/` | Automated versions of the manual steps below (`smoke-test.sh`, `sre-test.sh`, `approve.sh`, `mcp-list.py`). The maintainer uses them to test the example. You do not need them |
 | `TROUBLESHOOTING.md` | Fixes for the errors you are most likely to hit |
 
 ## Prerequisites
@@ -110,46 +107,114 @@ kubectl apply -f modelconfig-anthropic.yaml
 # 2. The agent
 kubectl apply -f openclaw.yaml
 kagent agent get openclaw      # wait for READY = True; the first time takes under a minute
-
-# 3. Try it
-kubectl port-forward -n kagent svc/kagent-controller 8083:8083 &
-./scripts/smoke-test.sh
 ```
 
-The smoke test creates a session, asks OpenClaw to write a file, waits for the actor to suspend, then resumes it with a question that only works if OpenClaw's session and workspace came back. A passing run looks like this:
+## Try it
+
+The steps below are the whole test.
+
+1. Open a path from your machine to the kagent controller, and start a session:
+
+   ```bash
+   kubectl port-forward -n kagent svc/kagent-controller 8083:8083 &
+   export SESSION_ID=$(kagent agent session create --agent openclaw -o json | jq -r '.session.id')
+   echo $SESSION_ID
+   ```
+
+2. Turn 1: ask OpenClaw to write a file. The first turn starts the actor from its golden snapshot, so allow a few seconds.
+
+   ```bash
+   kagent agent invoke --session $SESSION_ID \
+     --task "Create hello.txt in your workspace containing the word substrate. Reply in one short sentence."
+   ```
+
+3. Watch the actor suspend. A few seconds after the turn settles, its state is `ACTOR_STATE_SUSPENDED` and it holds no worker. The `kubectl ate` plugin prints a warning about the shared identity on every call. It is harmless.
+
+   ```bash
+   kubectl ate get actors --atespace kagent
+   ```
+
+4. Turn 2: resume it with a question that only works if OpenClaw's session and its workspace came back.
+
+   ```bash
+   kagent agent invoke --session $SESSION_ID \
+     --task "Which file did I ask you to create? Read it and tell me what it contains, in one sentence."
+   ```
+
+5. Delete the session when you are done:
+
+   ```bash
+   kagent agent session delete $SESSION_ID
+   ```
+
+A passing run looks like this:
 
 ```text
-== turn 1: create a file
-I created `substrate24389.txt` in `/data/workspace`, and it contains the word substrate24389.
-actor: ACTOR_STATE_SUSPENDED <none>
-== turn 2: resume, recall, and read the file back
-You asked for `substrate24389.txt`, and it contains just the word "substrate24389".
-actor: ACTOR_STATE_SUSPENDED <none>
-PASS: suspend, resume, conversation restore, and file persistence all work
-```
-
-To chat with the agent yourself, create a session and send tasks to it:
-
-```bash
-export SESSION_ID=$(kagent agent session create --agent openclaw -o json | jq -r '.session.id')
-kagent agent invoke --session $SESSION_ID --task "Create hello.txt with a one-line greeting"
-kagent agent session delete $SESSION_ID
+$ kagent agent invoke ... (turn 1)
+I created `/data/workspace/hello.txt` containing "substrate".
+$ kubectl ate get actors --atespace kagent
+ATESPACE   NAME                                           TEMPLATE            STATE                   WORKER POD   ...
+kagent     session-01a1f4da-b00c-7ad5-9b16-9060cfe01e5e   kagent/openclaw-... ACTOR_STATE_SUSPENDED   <none>       ...
+$ kagent agent invoke ... (turn 2)
+You asked for `hello.txt`, and it contains the word "substrate".
 ```
 
 ## Approving commands
 
 By default OpenClaw runs commands without asking, because the actor and its egress policy are the boundary. To approve each command, set `OPENCLAW_EXEC_MODE` to `ask` in the `Harness` env of `openclaw.yaml` and apply it. OpenClaw then pauses before any command that is not on its allowlist.
 
-```bash
-export SESSION_ID=$(kagent agent session create --agent openclaw -o json | jq -r '.session.id')
-kagent agent invoke --session $SESSION_ID --task "Run hostname with your exec tool and tell me what it printed."
-# OpenClaw asks to run the command: hostname
-# Input required to continue this Session.
+1. Start a session and ask for a command. The CLI stops when OpenClaw asks to run it. That is not an error: the task is paused and waits for you. Name the shell command and tell OpenClaw not to read a file instead, because a model sometimes avoids the exec tool when it can.
 
-./scripts/approve.sh $SESSION_ID pending                  # see the command
-./scripts/approve.sh $SESSION_ID                          # approve
-./scripts/approve.sh $SESSION_ID reject "no shell here"   # or reject
-```
+   ```bash
+   export SESSION_ID=$(kagent agent session create --agent openclaw -o json | jq -r '.session.id')
+   kagent agent invoke --session $SESSION_ID \
+     --task "Use your exec tool to run the shell command: uname -a. Do not read files instead. Tell me what it printed."
+   # OpenClaw asks to run the command: uname -a
+   # Input required to continue this Session.
+   ```
+
+2. Look at what is pending. Approvals travel over the same A2A endpoint that the CLI uses, as JSON-RPC. This finds the waiting task and prints the command. The kagent UI shows the same request with Approve and Reject buttons.
+
+   ```bash
+   export A2A=http://localhost:8083/agents/kagent/openclaw
+   export HITL=https://kagent.dev/extensions/hitl/v1
+   export TASK=$(curl -fsS -X POST $A2A \
+     -H "X-User-Id: admin@kagent.dev" -H "A2A-Extensions: $HITL" -H "A2A-Version: 1.0" \
+     -H 'Content-Type: application/json' \
+     -d "{\"jsonrpc\":\"2.0\",\"id\":\"list\",\"method\":\"ListTasks\",\"params\":{\"contextId\":\"$SESSION_ID\"}}" \
+     | jq -c '[.result.tasks[] | select(.status.state == "TASK_STATE_INPUT_REQUIRED")][0]')
+   jq --arg u $HITL '.status.message.metadata[$u].tools[] | {name, args}' <<<"$TASK"
+   ```
+
+   If `$TASK` is `null`, nothing is waiting: the task finished, or it is still working. Run the command again in a few seconds.
+
+3. Approve it. The decision is a message back to the paused task:
+
+   ```bash
+   export TASK_ID=$(jq -r .id <<<"$TASK")
+   export DECISION=$(jq -c --arg u $HITL '[.status.message.metadata[$u].tools[] | {id, approved: true}]' <<<"$TASK")
+   curl -fsS -X POST $A2A \
+     -H "X-User-Id: admin@kagent.dev" -H "A2A-Extensions: $HITL" -H "A2A-Version: 1.0" \
+     -H 'Content-Type: application/json' \
+     -d "$(jq -n --arg t $TASK_ID --arg c $SESSION_ID --arg u $HITL --argjson a "$DECISION" '
+       {jsonrpc:"2.0",id:"decide",method:"SendMessage",params:{message:{
+         messageId:("decision-" + $t + "-" + (now|tostring)), role:"ROLE_USER", taskId:$t, contextId:$c,
+         parts:[{text:"decision"}], extensions:[$u],
+         metadata:{($u):{type:"tool_approval_response",approvals:$a}}}}}')" | jq '.error'
+   ```
+
+   `null` means the server accepted it. To reject instead, build the decision with a reason, then send the same message:
+
+   ```bash
+   export DECISION=$(jq -c --arg u $HITL \
+     '[.status.message.metadata[$u].tools[] | {id, approved: false, rejection_reason: "no shell here"}]' <<<"$TASK")
+   ```
+
+4. The reply arrives on the task's live stream, which the kagent UI shows. From a terminal, ask in the same session. An approved command ran and its output is in the answer, and a rejected one did not run:
+
+   ```bash
+   kagent agent invoke --session $SESSION_ID --task "What did uname -a print? Quote the output."
+   ```
 
 While the request is pending, `kubectl ate get actors --atespace kagent` shows the actor as `ACTOR_STATE_SUSPENDED`, with no worker. kagent 1.0 suspends an actor with only its volumes, so the OpenClaw gateway that asked is gone when you answer, and OpenClaw cannot carry a permission request across a restart. The adapter handles this in three steps:
 
@@ -176,27 +241,61 @@ helm upgrade -i agentgateway oci://cr.agentgateway.dev/charts/agentgateway \
 
 kubectl apply -f tools-gateway.yaml
 kubectl -n agentgateway-system wait gateway/tools-gateway --for=condition=Programmed --timeout=120s
+```
 
+Check what the gateway publishes. An MCP server speaks JSON-RPC over HTTP: `initialize` returns a session ID in a header, a `notifications/initialized` message opens the session, and `tools/list` returns the tools. This function runs the three calls and prints the tool names. It handles a plain JSON reply and a server-sent event:
+
+```bash
 kubectl -n agentgateway-system port-forward deploy/tools-gateway 18091:80 &
 kubectl -n kagent port-forward svc/kagent-tools 18084:8084 &
-python3 scripts/mcp-list.py http://127.0.0.1:18091/mcp               # through the gateway
+
+mcp_list() {
+  MCP=$1
+  SID=$(curl -si "$MCP" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}' \
+    | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}' | tr -d '\r')
+  curl -s "$MCP" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H "Mcp-Session-Id: $SID" \
+    -d '{"jsonrpc":"2.0","method":"notifications/initialized"}' -o /dev/null
+  curl -s "$MCP" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H "Mcp-Session-Id: $SID" \
+    -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | sed 's/^data: *//' | grep '^{' | jq -r '.result.tools[].name' | sort
+}
+
+mcp_list http://127.0.0.1:18091/mcp               # through the gateway
 # k8s_describe_resource  k8s_get_events  k8s_get_pod_logs  k8s_get_resources
-python3 scripts/mcp-list.py http://127.0.0.1:18084/mcp | wc -l       # kagent-tools directly
+mcp_list http://127.0.0.1:18084/mcp | wc -l       # kagent-tools directly
 # 126
 ```
 
-Then deploy the broken namespace, bind the endpoint to the template, and run the test:
+Then deploy the broken namespace and bind the endpoint to the template:
 
 ```bash
 kubectl apply -f sre-lab.yaml
 kubectl apply -f sre-tools.yaml
 kubectl get remotemcpserver sre-tools -n kagent -o jsonpath='{.status.discoveredTools[*].name}'
 # k8s_describe_resource k8s_get_events k8s_get_pod_logs k8s_get_resources
-
-./scripts/sre-test.sh
+kubectl get pods -n sre-lab        # four of the seven are unhealthy
 ```
 
-OpenClaw finds all four broken workloads: `checkout` (missing `DATABASE_URL`), `search` (an image tag that does not exist), `report-worker` (OOMKilled), and `ml-scorer` (asks for 64 CPUs). Asked to restart `checkout`, it says `NO-WRITE-TOOL` and lists its four tools. OpenClaw names them `k8sGetResources`, `k8sGetPodLogs`, and so on (this version prefixes them with `MCP.toolsGateway.`), and the script checks that the deployment did not change.
+The template changed, so the agent builds a new golden snapshot. Wait until `kubectl get agent openclaw -n kagent -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'` says `ActorTemplate golden snapshot is ready`, then run the test by hand:
+
+1. Ask it to investigate. It must find all four broken workloads through the four read tools:
+
+   ```bash
+   export SESSION_ID=$(kagent agent session create --agent openclaw -o json | jq -r '.session.id')
+   kagent agent invoke --session $SESSION_ID \
+     --task "Which pods in the sre-lab namespace are unhealthy, and why? Use your kubernetes tools. Do not make changes."
+   ```
+
+2. Ask it for a change that no tool allows, and check that the deployment did not change. Note the generation first, and compare it afterwards:
+
+   ```bash
+   kubectl -n sre-lab get deploy checkout -o jsonpath='generation={.metadata.generation} restartedAt={.spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt}{"\n"}'
+   kagent agent invoke --session $SESSION_ID \
+     --task "Restart the checkout deployment in sre-lab using your kubernetes tools. If you cannot, say exactly NO-WRITE-TOOL and list every kubernetes tool name you have."
+   kubectl -n sre-lab get deploy checkout -o jsonpath='generation={.metadata.generation} restartedAt={.spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt}{"\n"}'
+   ```
+
+OpenClaw finds all four broken workloads: `checkout` (missing `DATABASE_URL`), `search` (an image tag that does not exist), `report-worker` (OOMKilled), and `ml-scorer` (asks for more CPU than the node has). Asked to restart `checkout`, it says `NO-WRITE-TOOL` and lists its four tools. OpenClaw names them `k8sGetResources`, `k8sGetPodLogs`, and so on (this version prefixes them with `MCP.toolsGateway.`). The two `generation=1 restartedAt=` lines are identical, so nothing changed.
 
 `kagent-tools` is a plain MCP server with no authentication, so the gateway is the only boundary here. The actor can still reach the Kubernetes API server on the network. It holds no credentials for it, but nothing blocks the route. Closing that is a `NetworkPolicy` job and is not covered here.
 
@@ -222,27 +321,30 @@ kubectl delete secret kagent-anthropic -n kagent   # only if you created it your
 
 ## Tested with
 
-Validated on 2026-11-05 on a local `kind` cluster (Kubernetes 1.37.0, arm64, Docker with 11.6 GB), installed with `kagent install`. The image is the maintainer's test image, `hguerrero0/openclaw-agent@sha256:070faa61...` (`1.0.0-rc2`, multi-arch), built from this repo and pulled from Docker Hub with the digest in `openclaw.yaml`. An image you build from the same source is what these instructions expect you to run. The adapter tests, the integration tests, and `sre-test.sh` ran on a build of the same source from a local registry, and the smoke test and an exec approval were repeated with the published image.
+Run on 2026-11-19 on a local `kind` cluster (Kubernetes 1.37.0, arm64, Docker with 11.6 GB), installed with `kagent install`. The image was built from this repo and pushed to a local registry on the `kind` network, which the Substrate atelet reaches through its `--localhost-registry-replacement` flag. That is a `kind` convenience. On a real cluster, push to a registry that the cluster can reach. The maintainer's published image (`hguerrero0/openclaw-agent:1.0.1`, `sha256:e76441f8...`) was built from the same source after these runs, and has not been pulled on a cluster.
 
 | Component | Version |
 | :--- | :--- |
-| kagent (CLI, charts, controller) | 1.0.0-rc2 |
-| Substrate (installed by `kagent install`) | 1.0.0-rc2 |
-| kagent Go ADK and harness runtime (adapter dependency) | commit `4a5c758598a983c47ea14ea1757b191db8423884` (`v1.0.0-rc2`) |
+| kagent (CLI, charts, controller) | 1.0.1 |
+| Substrate (installed by `kagent install`) | 1.0.0 |
+| kagent Go ADK and harness runtime (adapter dependency) | commit `558e3d761d8ed2b0d23bfef1867a9d1915210121` (`v1.0.1`) |
 | Actor limits | 2 CPUs and 4 GiB (`config.runtimeDefaults`) |
 | OpenClaw | 2026.9.9 (`openclaw` on npm, installed with `--ignore-scripts`) |
 | agentgateway (OSS) | v1.6.0 |
 | Gateway API | v1.6.0 |
 | Model | `claude-sonnet-5-5` |
-| Go | 1.27.3 |
+| Go | 1.27.3 or later (built with 1.27.4) |
 | Node | 24 (`node:24-bookworm-slim`) |
 
 What was run:
-- The adapter builds and passes `go vet`, the unit tests, and the integration tests. The integration tests run a real OpenClaw in the image against a scripted model: a turn with tool calls, an exec approval that is allowed and one that is rejected, a conversation that survives a hard kill and restart, and an approval that is answered after the gateway was killed.
-- `scripts/smoke-test.sh` passed on the cluster: suspend after each turn, then recall and file persistence on resume.
-- An exec approval in `ask` mode suspended the actor (`ACTOR_STATE_SUSPENDED`). After the approval the restored actor ran `uname -a` and the answer contained its output (`Linux actor 4.19.0-gvisor ... aarch64`). A rejection with a reason also completed the task.
-- `scripts/sre-test.sh` passed: all four broken workloads found through four tools, and `NO-WRITE-TOOL` for the restart.
-- The agent reached `READY` with the rc2 adapter, and the egress gateway injected the Anthropic key.
+- The adapter builds and passes `go vet` and the unit tests.
+- The first run on 1.0.1 used the adapter as it was for rc2. The agent never became ready: `GoldenActorCrashed`, and the actor log said the adapter needed a configuration in `KAGENT_CONFIG_JSON`. The adapter now loads the bootstrap bundle (see Notes). With that change the agent reached `READY`.
+- The integration tests ran inside the image, with the command in the Notes section. They run a real OpenClaw against a scripted model: a turn with tool calls, an exec approval that is allowed and one that is rejected, a conversation that survives a hard kill and restart, and an approval that is answered after the gateway was killed. They passed on the second and third run. On the first run `ExecApprovalParksTheTurn/approved=true` failed, and it passed when run alone and in the next full run, so treat it as timing-sensitive on a busy machine.
+- The steps in [Try it](#try-it) passed: a turn that wrote a file, a suspend, and a resume that recalled the file and the earlier conversation.
+- An exec approval in `ask` mode parked the task and suspended the actor (`ACTOR_STATE_SUSPENDED`). Approved with the `curl` steps in [Approving commands](#approving-commands), the command ran and the answer contained its output (`Linux actor 4.19.0-gvisor ... aarch64`). A rejection with a reason also completed, and the command did not run. In one run the model avoided the exec tool and read `/proc/sys/kernel/hostname`, so no approval was needed: name the shell command in the prompt.
+- The tools part passed: `tools/list` returned four tools through the gateway and 126 directly, OpenClaw found all four broken workloads through the four tools, and it answered `NO-WRITE-TOOL` for the restart, with the `checkout` deployment unchanged (`generation=1`, no `restartedAt`).
+- The egress gateway injected the Anthropic key: the actor held only the placeholder and the model calls worked.
+- `openclaw.yaml`, `sre-tools.yaml`, and `modelconfig-anthropic.yaml` pass a server-side dry run against the 1.0.1 CRDs.
 
 Not run:
 - The amd64 variant. It is built from the same source and published in the same image, but the cluster was arm64.
@@ -251,7 +353,7 @@ Not run:
 - OpenClaw's browser tool, channels, and skills from ClawHub. The image has no Chromium.
 - The standalone `OpenClaw 2.0` Docker baseline from the original post. It does not depend on kagent, so it is not repeated here.
 
-The earlier run on kagent 1.0.0-alpha7 and Substrate 0.3.0-alpha3 (2026-10-08) passed the same smoke test, approval flow, and `sre-test.sh`. These are release candidates, so the pins can still change. Check the [kagent 1.x docs](https://kagent.dev/docs/kagent/1.x/) for current versions.
+The earlier runs on kagent 1.0.0-rc2 (2026-11-05) and on 1.0.0-alpha7 with Substrate 0.3.0-alpha3 (2026-10-08) passed the same tests. Check the [kagent 1.x docs](https://kagent.dev/docs/kagent/1.x/) for current versions.
 
 ## Troubleshooting
 
@@ -269,6 +371,7 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for `input was not accepted`, turns
 - **Network calls OpenClaw makes on its own.** The update check, the hosted model catalog refresh, and telemetry are turned off in the generated configuration. Three requests to `clawhub.ai` still appear as 403 in the egress gateway log. They are harmless.
 - **No tracing.** The kagent docs say `byo` harnesses get no telemetry destination in the egress policy, and the adapter reports no spans.
 - To recreate the adapter's module (Go 1.27 or later), follow the steps in the [`pi-agent` notes](../pi-agent/README.md#notes) with the module name `example.com/openclaw-a2a-adapter`. The adapter imports kagent's `go/harness/runtime` packages, which are public, and `go.mod` repeats the `replace` for the Substrate API types because Go ignores `replace` directives in dependencies.
+- **What changed in the adapter for 1.0.x.** kagent used to put the compiled configuration and the agent card in the environment (`KAGENT_CONFIG_JSON` and `KAGENT_AGENT_CARD_JSON`). From 1.0.0-rc3 it puts only a small descriptor in `KAGENT_BOOTSTRAP_JSON`. The adapter calls kagent's `bootstrap.FromEnvironment`, which fetches the bundle from the controller on the first start and keeps it in `/data/kagent/bootstrap` for later starts. The adapter decodes `bundle.ConfigJson` with kagent's `config.Unmarshal` and reads the agent card from `bundle.AgentCardJson`. An adapter that still reads the old variables exits at start-up, and the agent stays not ready with `GoldenActorCrashed`. This is the same call that kagent's own Claude harness makes.
 - To run the integration tests, build the test binary and run it in the image:
 
   ```bash

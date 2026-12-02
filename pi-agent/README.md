@@ -4,9 +4,9 @@ Run the [Pi coding agent](https://github.com/earendil-works/pi) on [kagent](http
 
 This example is a migration of NVIDIA OpenShell's [Run Pi with OpenRouter](https://docs.nvidia.com/openshell/latest/tutorials/run-pi-with-openrouter) tutorial: the same Pi image, now behind a small adapter, with kagent resources in place of sandbox flags. It is part of [kagent-examples](../README.md). For Claude Code, which kagent supports out of the box and needs no adapter, see [`claude-code-from-openshell`](../claude-code-from-openshell/).
 
-> **Build your own image.** `pi.yaml` and `sandboxtemplate.yaml` point at `hguerrero0/pi-agent:1.0.0-rc2`, pinned by digest. That is the maintainer's image. It is there as an example of the reference format and for the maintainer's own tests that check these instructions, and it can change or disappear without notice. Build the image from this repo, push it to a registry you control, and put its digest in the manifest before you apply it. See [Build and push your image](#build-and-push-your-image).
+> **Build your own image.** `pi.yaml` and `sandboxtemplate.yaml` point at `hguerrero0/pi-agent:1.0.1`, pinned by digest. That is the maintainer's image, built from this repo for kagent 1.0.1 (amd64 and arm64). It is there as an example of the reference format and for the maintainer's own tests that check these instructions, and it can change or disappear without notice. Build the image from this repo, push it to a registry you control, and put its digest in the manifest before you apply it. See [Build and push your image](#build-and-push-your-image).
 
-> **Status on kagent 1.0.0-rc2.** The adapter is ported and runs on rc2 (see [Tested with](#tested-with)). The alpha7 image that earlier revisions of this example used stops at start-up on rc2.
+> **Status on kagent 1.0.1.** The adapter in this repo is ported to 1.0.1 and ran end to end on it (see [Tested with](#tested-with)). Images built for alpha7 and rc2 stop at start-up on 1.0.1, so rebuild any image you built earlier.
 
 ## What maps to what
 
@@ -43,7 +43,7 @@ flowchart LR
 | `Dockerfile.pi` | Builds the adapter, then Pi on `node:24-bookworm-slim` |
 | `modelconfig-openrouter.yaml` | `ModelConfig` for OpenRouter (OpenAI-compatible) |
 | `pi.yaml` | `Harness`, `AgentTemplate`, and `Agent` for Pi |
-| `scripts/smoke-test.sh` | Runs a turn, waits for suspend, resumes, and checks recall |
+| `scripts/smoke-test.sh` | An automated version of the steps in [Try it](#try-it). The maintainer uses it to test the example. You do not need it |
 | `sandboxtemplate.yaml` | Optional scratch `SandboxTemplate` that reuses the Pi image |
 | `TROUBLESHOOTING.md` | Fixes for the errors you are most likely to hit |
 
@@ -86,30 +86,59 @@ kubectl apply -f modelconfig-openrouter.yaml
 # 2. The agent
 kubectl apply -f pi.yaml
 kagent agent get pi            # wait for READY = True; the first time takes a minute or so
-
-# 3. Try it
-kubectl port-forward -n kagent svc/kagent-controller 8083:8083 &
-./scripts/smoke-test.sh
 ```
 
-The smoke test creates a session, asks Pi to write a file, waits for the actor to suspend, then resumes it with a question that only works if the adapter restored the conversation. A passing run looks like this:
+## Try it
+
+The steps below are the whole test.
+
+1. Open a path from your machine to the kagent controller, and start a session:
+
+   ```bash
+   kubectl port-forward -n kagent svc/kagent-controller 8083:8083 &
+   export SESSION_ID=$(kagent agent session create --agent pi -o json | jq -r '.session.id')
+   echo $SESSION_ID
+   ```
+
+2. Turn 1: ask Pi to write a file. The first turn starts the actor from its golden snapshot, so allow a few seconds.
+
+   ```bash
+   kagent agent invoke --session $SESSION_ID \
+     --task "Create hello.txt containing the word substrate. Reply in one short sentence."
+   ```
+
+3. Watch the actor suspend. A few seconds after the turn settles, its state is `ACTOR_STATE_SUSPENDED` and it holds no worker. The `kubectl ate` plugin prints a warning about the shared identity on every call. It is harmless.
+
+   ```bash
+   kubectl ate get actors --atespace kagent
+   ```
+
+4. Turn 2: resume it with a question that only works if the adapter restored Pi's conversation.
+
+   ```bash
+   kagent agent invoke --session $SESSION_ID \
+     --task "Which file did I ask you to create, and what word does it contain? One sentence."
+   ```
+
+5. Delete the session when you are done:
+
+   ```bash
+   kagent agent session delete $SESSION_ID
+   ```
+
+A passing run looks like this. Turn 2 names the file and the word, which only works if the conversation came back after the suspend:
 
 ```text
-== turn 1: create a file
-Created substrate11793.txt with the word "substrate11793".
-actor after turn 1: ACTOR_STATE_SUSPENDED <none>
-== turn 2: resume and recall
-You asked me to create substrate11793.txt containing the word "substrate11793".
-PASS: suspend, resume, and conversation restore all work
+$ kagent agent invoke ... (turn 1)
+I created `/data/workspace/hello.txt` containing the word "substrate".
+$ kubectl ate get actors --atespace kagent
+ATESPACE   NAME                                           TEMPLATE        STATE                   WORKER POD   ...
+kagent     session-01a1f4d1-93d1-7c9d-bc72-c206ad2c4852   kagent/pi-...   ACTOR_STATE_SUSPENDED   <none>       ...
+$ kagent agent invoke ... (turn 2)
+You asked me to create `hello.txt`, which contains the word "substrate".
 ```
 
-To chat with the agent yourself, create a session and send tasks to it (the first command prints the ID that the second needs):
-
-```bash
-export SESSION_ID=$(kagent agent session create --agent pi -o json | jq -r '.session.id')
-kagent agent invoke --session $SESSION_ID --task "Create hello.txt with a one-line greeting"
-kagent agent session delete $SESSION_ID
-```
+If turn 2 does not recall the file, check that the adapter wrote Pi's session file: `/data/adapter/pi-session` on the durable volume.
 
 ## Configuration
 
@@ -124,13 +153,13 @@ kagent agent session delete $SESSION_ID
 
 `sandboxtemplate.yaml` defines a disposable standalone sandbox that reuses the Pi image. It is for running commands and moving files, not for agents: the gateway denies all outbound connections from a standalone sandbox.
 
-Enable standalone sandboxes first by setting the guest image, or the template fails with `PreparationFailed`. `kagent install` takes no Helm flags, so the value goes in a values file that a CLI config points to. The image below is the kagent `1.0.0-rc2` sandbox guest. Use the same provider key you installed kagent with:
+Enable standalone sandboxes first by setting the guest image, or the template fails with `PreparationFailed`. `kagent install` takes no Helm flags, so the value goes in a values file that a CLI config points to. The image below is the kagent `1.0.1` sandbox guest. Use the same provider key you installed kagent with:
 
 ```bash
 cat > kagent-values.yaml <<EOF
 config:
   sandboxes:
-    guestImage: ghcr.io/kagent-dev/kagent/sandbox-guest@sha256:ea943e3adc3531b0417bd5508e7a91119b793c4430bad170d93fc7dc0adf5740
+    guestImage: ghcr.io/kagent-dev/kagent/sandbox-guest@sha256:16e84a2285119ce02cc6ba45ea7f68181eb1527335de85477614fb9a6b5ecf03
 EOF
 cat > kagent-config.yaml <<EOF
 install:
@@ -180,30 +209,30 @@ Delete any sessions you created with `kagent agent session delete <id>`, because
 
 ## Tested with
 
-Validated on 2026-11-05 on a local `kind` cluster (Kubernetes 1.37.0, arm64, Docker with 11.6 GB), installed with `kagent install`. The image is the maintainer's test image, `hguerrero0/pi-agent@sha256:f76ca835...` (`1.0.0-rc2`, multi-arch), built from this repo and pulled from Docker Hub with the digest in `pi.yaml`. An image you build from the same source is what these instructions expect you to run.
+Run on 2026-11-19 on a local `kind` cluster (Kubernetes 1.37.0, arm64, Docker with 11.6 GB), installed with `kagent install`. The image was built from this repo and pushed to a local registry on the `kind` network, which the Substrate atelet reaches through its `--localhost-registry-replacement` flag. That is a `kind` convenience. On a real cluster, push to a registry that the cluster can reach. The maintainer's published image (`hguerrero0/pi-agent:1.0.1`, `sha256:a81e359f...`) was built from the same source after these runs, and has not been pulled on a cluster.
 
 | Component | Version |
 | :--- | :--- |
-| kagent (CLI, charts, controller) | 1.0.0-rc2 |
-| Substrate (installed by `kagent install`) | 1.0.0-rc2 |
-| kagent Go ADK (adapter dependency) | commit `4a5c758598a983c47ea14ea1757b191db8423884` (`v1.0.0-rc2`) |
-| Go | 1.27.3 |
+| kagent (CLI, charts, controller) | 1.0.1 |
+| Substrate (installed by `kagent install`) | 1.0.0 |
+| kagent Go ADK (adapter dependency) | commit `558e3d761d8ed2b0d23bfef1867a9d1915210121` (`v1.0.1`) |
+| Go | 1.27.3 or later (built with 1.27.4) |
 | Pi | 1.0.4 (`@earendil-works/pi-coding-agent`, `latest` at build time) |
 | Node | 24 (`node:24-bookworm-slim`) |
 | Model | `claude-sonnet-5-5` on Anthropic, see below |
 
 What was run:
-- The adapter builds and passes `go vet`, and the `go mod` commands in the Notes section reproduce `go.mod` and `go.sum` exactly.
-- The Dockerfile builds for both platforms, and the agent reached `READY` on rc2 with the published image.
-- `scripts/smoke-test.sh` passed: a turn that wrote a file, a suspend, and a resume that recalled the file and the earlier conversation.
+- The adapter builds and passes `go vet`. The `go mod` commands in the Notes section reproduce `go.sum` exactly, and `go.mod` apart from the `go` directive, which is your local Go version.
+- The first run on 1.0.1 used the adapter as it was for rc2. The agent never became ready: `GoldenActorCrashed`, and the actor log said `a valid kagent configuration is required in KAGENT_CONFIG_JSON`. The adapter now loads the bootstrap bundle (see Notes). With that change the agent reached `READY`.
+- The steps in [Try it](#try-it) passed: a turn that wrote a file, a suspend (`ACTOR_STATE_SUSPENDED`, no worker), and a resume that recalled the file and the earlier conversation.
 - The standalone sandbox flow ran end to end: create, exec, upload, download, suspend, resume, and delete.
-- `pi.yaml` and `sandboxtemplate.yaml` pass a server-side dry run against the rc2 CRDs, after `Agent` moved to `spec.template.ref`.
+- `pi.yaml`, `sandboxtemplate.yaml`, and `modelconfig-openrouter.yaml` pass a server-side dry run against the 1.0.1 CRDs.
 
 Not run:
 - OpenRouter. There was no OpenRouter key, so the smoke test ran with Anthropic instead: `PI_PROVIDER=anthropic`, `PI_MODEL=claude-sonnet-5-5`, an `ANTHROPIC_API_KEY` placeholder, and the Anthropic `ModelConfig` from the [`openclaw-agent`](../openclaw-agent/) example. The adapter code is the same for both providers, and only the environment and the `ModelConfig` differ. The OpenRouter path was last run on alpha7.
 - The amd64 variant. It is built from the same source and published in the same image, but the cluster was arm64.
 
-The earlier run on kagent 1.0.0-alpha7 and Substrate 0.3.0-alpha3 (2026-10-06 and 2026-10-07) used OpenRouter, ran nine turns across three sessions, and saw no egress denials once `PI_OFFLINE=1` was set. These are release candidates, so the pins can still change. Check the [kagent 1.x docs](https://kagent.dev/docs/kagent/1.x/) for current versions.
+The earlier run on kagent 1.0.0-alpha7 and Substrate 0.3.0-alpha3 (2026-10-06 and 2026-10-07) used OpenRouter, ran nine turns across three sessions, and saw no egress denials once `PI_OFFLINE=1` was set. Check the [kagent 1.x docs](https://kagent.dev/docs/kagent/1.x/) for current versions.
 
 ## Troubleshooting
 
@@ -213,18 +242,18 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for the `input was not accepted` er
 
 - The actor runs as root (uid 0) inside its gVisor sandbox, so the `USER node` line in `Dockerfile.pi` does not decide file ownership at run time. The durable `/data` volume is empty and root-owned on first start, and the adapter creates `/data/workspace` and `/data/pi-agent/sessions` itself.
 - The first cluster run used an earlier single-arch (arm64) build of the image, from an earlier revision of `Dockerfile.pi` that also created `/data/workspace` in the image. That makes no difference at run time, because the durable volume is mounted over `/data` and hides anything the image put there. The multi-arch image now in `pi.yaml` was then rolled out and passed `scripts/smoke-test.sh` on the same arm64 cluster. Its amd64 variant was only checked by starting `pi --version` under emulation. It has not run on an amd64 cluster.
-- To recreate the adapter's module (Go 1.27.3 or later), pin the kagent ADK to the commit behind `v1.0.0-rc2`, and repeat the `replace` that kagent uses:
+- To recreate the adapter's module (Go 1.27.3 or later), pin the kagent ADK to the commit behind `v1.0.1`, and repeat the `replace` that kagent uses:
 
   ```bash
   cd adapter
   go mod init example.com/pi-a2a-adapter
-  go get github.com/kagent-dev/kagent/go@4a5c758598a983c47ea14ea1757b191db8423884
-  go mod edit -replace go.ate.dev/substrate=github.com/kagent-dev/substrate@v1.0.0-rc2
+  go get github.com/kagent-dev/kagent/go@558e3d761d8ed2b0d23bfef1867a9d1915210121
+  go mod edit -replace go.ate.dev/substrate=github.com/kagent-dev/substrate@v1.0.0
   go mod tidy
   ```
 
-- The adapter uses the same pattern as kagent's own Claude Code harness. Its dependencies are pinned to the `v1.0.0-rc2` commit, and `go.mod` repeats the `replace` for the Substrate API types because Go ignores `replace` directives in dependencies. The Substrate module is `go.ate.dev/substrate` in rc2, and it was `github.com/agent-substrate/substrate` in alpha7.
-- **What changed in the adapter for rc2.** kagent no longer reads its control-plane URL from the environment. The adapter decodes the compiled configuration in `KAGENT_CONFIG_JSON` with kagent's own loader (`config.Unmarshal` and `config.ProcessConfig`), passes `ControlPlaneURL` and `MaxContentLength` to `app.New`, and takes the log level from the same document. The alpha7 adapter failed on rc2 with `ControllerClient or KAGENT_API_URL is required`.
+- The adapter uses the same pattern as kagent's own Claude Code harness. Its dependencies are pinned to the `v1.0.1` commit, and `go.mod` repeats the `replace` for the Substrate API types because Go ignores `replace` directives in dependencies. The Substrate module is `go.ate.dev/substrate` since rc2, and it was `github.com/agent-substrate/substrate` in alpha7.
+- **What changed in the adapter for 1.0.x.** kagent used to put the compiled configuration and the agent card in the environment (`KAGENT_CONFIG_JSON` and `KAGENT_AGENT_CARD_JSON`). From 1.0.0-rc3 it puts only a small descriptor in `KAGENT_BOOTSTRAP_JSON`. The adapter calls kagent's `bootstrap.FromEnvironment`, which fetches the bundle from the controller on the first start and keeps it in `/data/kagent/bootstrap` for later starts. The bundle carries both documents: the adapter decodes `bundle.ConfigJson` with kagent's own loader (`config.Unmarshal` and `config.ProcessConfig`) and reads the agent card from `bundle.AgentCardJson`. It passes `ControlPlaneURL` and `MaxContentLength` to `app.New`, and takes the log level from the same document. An adapter that still reads the old variables exits at start-up, and the agent stays not ready with `GoldenActorCrashed`. This is the same call that kagent's own Claude harness makes.
 
 ## License
 

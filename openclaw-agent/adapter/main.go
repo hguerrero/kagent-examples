@@ -22,6 +22,7 @@ import (
 
 	a2atype "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/kagent-dev/kagent/go/adk/pkg/app"
+	"github.com/kagent-dev/kagent/go/adk/pkg/bootstrap"
 	"github.com/kagent-dev/kagent/go/adk/pkg/config"
 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
 	runtimea2a "github.com/kagent-dev/kagent/go/harness/runtime/a2a"
@@ -31,19 +32,25 @@ import (
 )
 
 const (
-	configEnv    = "KAGENT_CONFIG_JSON"     // rendered by kagent from the AgentTemplate
-	agentCardEnv = "KAGENT_AGENT_CARD_JSON" // rendered by kagent from the AgentTemplate
-	dataDir      = "/data"                  // durable directory in the actor
-	privatePort  = "80"                     // fixed by the kagent A2A contract
+	dataDir     = "/data" // durable directory in the actor
+	privatePort = "80"    // fixed by the kagent A2A contract
 )
 
 var continuationPattern = regexp.MustCompile(`^agent:[a-z0-9_-]+:[a-z0-9_-]+$`)
 
 func main() {
-	// kagent compiles the runtime settings and the agent into KAGENT_CONFIG_JSON.
+	// kagent passes a small descriptor in KAGENT_BOOTSTRAP_JSON. FromEnvironment
+	// fetches the bundle it names (the compiled configuration and the agent card)
+	// from the controller on the first start, and keeps it under
+	// /data/kagent/bootstrap for later starts.
+	bundle, err := bootstrap.FromEnvironment(context.Background(), os.Getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "could not load the kagent bootstrap configuration: %v\n", err)
+		os.Exit(1)
+	}
 	var compiled configv1.ADKConfig
-	if err := config.Unmarshal([]byte(os.Getenv(configEnv)), &compiled); err != nil {
-		fmt.Fprintf(os.Stderr, "a valid agent configuration is required in %s: %v\n", configEnv, err)
+	if err := config.Unmarshal(bundle.ConfigJson, &compiled); err != nil {
+		fmt.Fprintf(os.Stderr, "a valid agent configuration is required in the bootstrap bundle: %v\n", err)
 		os.Exit(1)
 	}
 	runtimeCfg := config.ProcessConfig(&compiled)
@@ -52,16 +59,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := run(context.Background(), logger, &compiled, runtimeCfg); err != nil {
+	if err := run(context.Background(), logger, &compiled, runtimeCfg, bundle.AgentCardJson); err != nil {
 		logger.Error("openclaw adapter stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger, compiled *configv1.ADKConfig, runtimeCfg *configv1.ADKRuntimeConfig) error {
+func run(ctx context.Context, logger *slog.Logger, compiled *configv1.ADKConfig, runtimeCfg *configv1.ADKRuntimeConfig, cardJSON []byte) error {
 	var card a2atype.AgentCard
-	if err := json.Unmarshal([]byte(os.Getenv(agentCardEnv)), &card); err != nil || strings.TrimSpace(card.Name) == "" {
-		return fmt.Errorf("a valid agent card is required in %s: %v", agentCardEnv, err)
+	if err := json.Unmarshal(cardJSON, &card); err != nil || strings.TrimSpace(card.Name) == "" {
+		return fmt.Errorf("a valid agent card is required in the bootstrap bundle: %v", err)
 	}
 	cfg := compiled.GetAgent()
 	if cfg == nil {

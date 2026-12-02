@@ -2,6 +2,17 @@
 
 Problems you may hit while running Pi on kagent 1.x and Agent Substrate, and how to check them. The commands assume the `kagent` namespace and the `kagent-default` worker pool from the [README](README.md).
 
+## The agent is never `READY`, and the condition says `GoldenActorCrashed`
+
+The actor started and the adapter exited. Read the worker log for the reason:
+
+```bash
+kubectl get agent pi -n kagent -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+kubectl logs -n ate-system ds/atelet --tail=200 | grep -E "KAGENT_|bootstrap|wakeup probe"
+```
+
+`a valid kagent configuration is required in KAGENT_CONFIG_JSON` means the image holds an adapter built for kagent 1.0.0-rc2 or earlier. From 1.0.0-rc3, kagent passes a descriptor in `KAGENT_BOOTSTRAP_JSON` and the adapter must fetch its configuration from the controller. Build the image from this repo, push it, and put the new digest in `pi.yaml` and `sandboxtemplate.yaml`. The `wakeup probe ... never returned 200` line that follows is the same failure seen from the worker.
+
 ## `input was not accepted; retry after the session becomes available`
 
 The CLI prints this and the session stays `RUNNING`. The gateway refused to hand your message to the actor, or the actor failed before it saved its first event. Check these in order:
