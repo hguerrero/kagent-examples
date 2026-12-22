@@ -9,20 +9,21 @@ Worked examples for [kagent](https://kagent.dev) 1.x and Agent Substrate. Each e
 | [`claude-code-from-openshell`](claude-code-from-openshell/) | Migrate Claude Code from the NVIDIA OpenShell GitHub push tutorial to Agent Substrate with kagent's built-in Claude runtime (no adapter), gateway credential injection, a GitHub MCP server with approval gates, and suspend and resume | kagent 1.0.1, Substrate 1.0.0 |
 | [`pi-agent`](pi-agent/) | Run the Pi coding agent on Agent Substrate through kagent's bring-your-own runtime, with an A2A adapter, OpenRouter credential injection, and suspend and resume that keeps the conversation | kagent 1.0.1, Substrate 1.0.0 |
 | [`openclaw-agent`](openclaw-agent/) | Run OpenClaw on Agent Substrate through kagent's bring-your-own runtime, with an A2A-to-ACP adapter, exec approvals that pause the actor, and an agentgateway that limits the harness to four read-only Kubernetes tools. The kagent 1.x version of the 0.10.1 `AgentHarness` setup | kagent 1.0.1, Substrate 1.0.0 |
+| [`quarkus-agent`](quarkus-agent/) | Write an agent in Java with Quarkus and LangChain4j, run it locally, then run it in an Agent Substrate sandbox through kagent's bring-your-own runtime. The agent speaks the kagent contract itself (A2A over gRPC, the TaskStore, and the bootstrap bundle), with no adapter | kagent 1.1.0, Substrate 1.1.0 |
 | [`agentgateway-trusted-proxy`](agentgateway-trusted-proxy/) | Run kagent with real user identity: OIDC sign-in through Dex, the bundled oauth2-proxy, the controller in `trusted-proxy` mode, a gateway for TLS and routing, and the NetworkPolicies the chart does not ship. Records what works and what does not, including the missing authorization. Needs only a running kagent 1.x | kagent 1.0.1, oauth2-proxy 7.15.5, Dex v2.46.0, agentgateway v1.6.0 |
 
-> **Status on kagent 1.0.1.** All four examples were run end to end on kagent 1.0.1, which installs Substrate 1.0.0 (2026-11-19, `kind`, arm64). Each README lists what ran and what did not. `pi-agent` and `openclaw-agent` run your own adapter image, so you build and push one first, and each README has the commands. The adapters in this repo are ported to 1.0.1: images built for rc2 or earlier do not start on 1.0.1, because kagent now delivers the agent configuration through a bootstrap descriptor. The manifests carry the maintainer's `hguerrero0/pi-agent:1.0.1` and `hguerrero0/openclaw-agent:1.0.1` digests, built from this repo, as an example of the reference format. Replace them with the digest of your own image.
+> **Status on kagent 1.0.1.** All four examples above, apart from `quarkus-agent`, were run end to end on kagent 1.0.1, which installs Substrate 1.0.0 (2026-11-19, `kind`, arm64). Each README lists what ran and what did not. `pi-agent` and `openclaw-agent` run your own adapter image, so you build and push one first, and each README has the commands. The adapters in this repo are ported to 1.0.1: images built for rc2 or earlier do not start on 1.0.1, because kagent now delivers the agent configuration through a bootstrap descriptor. The manifests carry the maintainer's `hguerrero0/pi-agent:1.0.1` and `hguerrero0/openclaw-agent:1.0.1` digests, built from this repo, as an example of the reference format. Replace them with the digest of your own image.
 
-Every example is a sequence of commands you can run by hand. The `scripts/` directories hold automated versions of the same steps. The maintainer uses them to test the examples, and you do not need them.
+Every example is a sequence of commands you can run by hand. Some examples also carry a `scripts/` directory with automated versions of the same steps, which the maintainer uses to test them, and you do not need them. `quarkus-agent` has none: every step is in its README.
 
 ## Prerequisites
 
-The examples that run agents on Agent Substrate (`claude-code-from-openshell`, `pi-agent`, `openclaw-agent`) need the same base setup. `agentgateway-trusted-proxy` needs only a running kagent 1.x and lists its own prerequisites.
+The examples that run agents on Agent Substrate (`claude-code-from-openshell`, `pi-agent`, `openclaw-agent`, `quarkus-agent`) need the same base setup. `agentgateway-trusted-proxy` needs only a running kagent 1.x and lists its own prerequisites.
 
 The Substrate examples need:
 
 - A Kubernetes cluster, 1.37 or later, that serves the `PodCertificateRequest` and `ClusterTrustBundle` APIs (a default `kind` node on v1.37 does), running Agent Substrate and kagent 1.x, with a worker pool named `kagent-default`.
-- On your machine: `kubectl`, `helm`, the `kagent` CLI, the `kubectl-ate` plugin, and `jq`. Docker and a registry you can push to are needed for the examples that run an adapter image (`pi-agent` and `openclaw-agent`).
+- On your machine: `kubectl`, `helm`, the `kagent` CLI, the `kubectl-ate` plugin, and `jq`. Docker and a registry you can push to are needed for the examples that run an image of their own (`pi-agent`, `openclaw-agent`, and `quarkus-agent`). `quarkus-agent` was run on kagent 1.1.0, not 1.0.1, and its README says so.
 
 An example's own README lists anything it needs beyond this, such as API keys.
 
