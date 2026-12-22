@@ -1,0 +1,29 @@
+// Copied from github.com/kagent-dev/kagent (proto/kagent/runtime/v1/bootstrap.proto, kagent 1.1.0).
+// The buf.validate annotations are removed: the controller enforces them, and this client does not need them.
+syntax = "proto3";
+
+package kagent.runtime.v1;
+
+option java_multiple_files = true;
+option java_package = "dev.kagent.examples.quarkus.kagent.proto";
+
+// BootstrapService delivers immutable configuration to authenticated actors before
+// a Session exists. The actor's associated template determines the bundle.
+service BootstrapService {
+  rpc GetBootstrapConfig(BootstrapServiceGetBootstrapConfigRequest) returns (BootstrapServiceGetBootstrapConfigResponse);
+}
+
+message BootstrapServiceGetBootstrapConfigRequest {}
+
+message BootstrapServiceGetBootstrapConfigResponse {
+  BootstrapBundle bundle = 1;
+}
+
+// BootstrapBundle is the immutable payload pinned by a runtime descriptor.
+message BootstrapBundle {
+  uint32 format_version = 1;
+  string revision = 2;
+  bytes config_json = 3;
+  bytes agent_card_json = 4;
+  string sha256 = 5;
+}

@@ -1,0 +1,49 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: quarkus-harness
+  namespace: kagent
+spec:
+  byo: {}
+  workload:
+    # Example only: an image pushed to a local registry on the kind network. Build and push your
+    # own and replace this digest (see the README).
+    image: localhost:5001/quarkus-agent@sha256:f4afdfd597e4d4c37bd6e111fb3c1163a3b73f57f7ee2f498d9f32436772b767
+    # The entrypoint. A byo Harness must set it. The flag keeps the heap well under the actor's 1 GiB limit.
+    command: ["java", "-XX:MaxRAMPercentage=60", "-jar", "/app/quarkus-run.jar"]
+  env:
+    - name: QUARKUS_PROFILE
+      value: actor   # turns on the %actor.* lines in application.properties
+    - name: AGENT_MODEL
+      value: claude-haiku-5-5   # keep it the same as model: in modelconfig-anthropic.yaml
+  substrate:
+    workerPoolRef:
+      name: kagent-default
+    snapshotPolicy:
+      location: s3://ate-snapshots/kagent/
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: quarkus-template
+  namespace: kagent
+spec:
+  description: A Quarkus and LangChain4j note-taking agent, running on Agent Substrate.
+  systemPrompt: |
+    You are a note-taking agent. You keep notes as text files in your workspace, using your tools.
+    Check the workspace before you answer questions about files. Keep your answers short.
+  modelConfig:
+    name: anthropic-model-config
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: quarkus
+  namespace: kagent
+spec:
+  template:
+    ref:
+      name: quarkus-template
+  harnessRef:
+    name: quarkus-harness
