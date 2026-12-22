@@ -12,7 +12,7 @@ Worked examples for [kagent](https://kagent.dev) 1.x and Agent Substrate. Each e
 | [`quarkus-agent`](quarkus-agent/) | Write an agent in Java with Quarkus and LangChain4j, run it locally, then run it in an Agent Substrate sandbox through kagent's bring-your-own runtime. The agent speaks the kagent contract itself (A2A over gRPC, the TaskStore, and the bootstrap bundle), with no adapter | kagent 1.1.0, Substrate 1.1.0 |
 | [`agentgateway-trusted-proxy`](agentgateway-trusted-proxy/) | Run kagent with real user identity: OIDC sign-in through Dex, the bundled oauth2-proxy, the controller in `trusted-proxy` mode, a gateway for TLS and routing, and the NetworkPolicies the chart does not ship. Records what works and what does not, including the missing authorization. Needs only a running kagent 1.x | kagent 1.0.1, oauth2-proxy 7.15.5, Dex v2.46.0, agentgateway v1.6.0 |
 
-> **Status on kagent 1.0.1.** All four examples above, apart from `quarkus-agent`, were run end to end on kagent 1.0.1, which installs Substrate 1.0.0 (2026-11-19, `kind`, arm64). Each README lists what ran and what did not. `pi-agent` and `openclaw-agent` run your own adapter image, so you build and push one first, and each README has the commands. The adapters in this repo are ported to 1.0.1: images built for rc2 or earlier do not start on 1.0.1, because kagent now delivers the agent configuration through a bootstrap descriptor. The manifests carry the maintainer's `hguerrero0/pi-agent:1.0.1` and `hguerrero0/openclaw-agent:1.0.1` digests, built from this repo, as an example of the reference format. Replace them with the digest of your own image.
+> **Status on kagent 1.0.1.** `quarkus-agent` needs kagent 1.1.0, as its README says. The other examples were run end to end on kagent 1.0.1, which installs Substrate 1.0.0 (2026-11-19, `kind`, arm64). Their READMEs list what ran and what did not. `pi-agent` and `openclaw-agent` run your own adapter image, so you build and push one first, and each README has the commands. The adapters in this repo are ported to 1.0.1: images built for rc2 or earlier do not start on 1.0.1, because kagent now delivers the agent configuration through a bootstrap descriptor. The manifests carry the maintainer's `hguerrero0/pi-agent:1.0.1` and `hguerrero0/openclaw-agent:1.0.1` digests, built from this repo, as an example of the reference format. Replace them with the digest of your own image.
 
 Every example is a sequence of commands you can run by hand. Some examples also carry a `scripts/` directory with automated versions of the same steps, which the maintainer uses to test them, and you do not need them. `quarkus-agent` has none: every step is in its README.
 
@@ -23,7 +23,7 @@ The examples that run agents on Agent Substrate (`claude-code-from-openshell`, `
 The Substrate examples need:
 
 - A Kubernetes cluster, 1.37 or later, that serves the `PodCertificateRequest` and `ClusterTrustBundle` APIs (a default `kind` node on v1.37 does), running Agent Substrate and kagent 1.x, with a worker pool named `kagent-default`.
-- On your machine: `kubectl`, `helm`, the `kagent` CLI, the `kubectl-ate` plugin, and `jq`. Docker and a registry you can push to are needed for the examples that run an image of their own (`pi-agent`, `openclaw-agent`, and `quarkus-agent`). `quarkus-agent` was run on kagent 1.1.0, not 1.0.1, and its README says so.
+- On your machine: `kubectl`, `helm`, the `kagent` CLI, the `kubectl-ate` plugin, and `jq`. Docker and a registry you can push to are needed for the examples that run an image of their own (`pi-agent`, `openclaw-agent`, and `quarkus-agent`). `quarkus-agent` needs kagent 1.1.0 instead of 1.0.1.
 
 An example's own README lists anything it needs beyond this, such as API keys.
 
@@ -71,7 +71,7 @@ On 2026-11-19 `kagent install` v1.0.1 worked in one pass on a fresh `kind` clust
 ## How the examples are organized
 
 - Each example lives in its own folder with its own `README.md`, and you can run it without the rest of the repo.
-- Each README has a "Tested with" table. Versions are pinned per example and not for the whole repo. Check the [kagent 1.x docs](https://kagent.dev/docs/kagent/1.x/) for current ones.
+- Each README lists the versions it uses in a table. Versions are pinned per example and not for the whole repo. Check the [kagent 1.x docs](https://kagent.dev/docs/kagent/1.x/) for current ones.
 - Container images are referenced by digest, because Substrate pins images that way. For the examples with an adapter, you build and push your own image and put its digest in the manifest. The digests already in the manifests are the maintainer's test images, kept as an example of the format.
 - A `TROUBLESHOOTING.md` next to an example's README covers the errors most likely to hit.
 

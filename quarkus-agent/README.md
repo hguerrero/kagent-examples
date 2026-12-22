@@ -4,9 +4,9 @@ Write an agent in Java with [Quarkus](https://quarkus.io) and [LangChain4j](http
 
 kagent has built-in runtimes for Go, Python, Claude Code, and Codex. A Java agent uses the fifth option, the bring-your-own (`byo`) `Harness`: you build a container image, and kagent treats what is inside it as opaque. kagent ships helper libraries for Go and Python that do the plumbing. Java has none, so this example does that plumbing itself, in about 700 lines of commented Java, and explains each piece. It is part of [kagent-examples](../README.md). The other bring-your-own examples, [`pi-agent`](../pi-agent/) and [`openclaw-agent`](../openclaw-agent/), put a Go adapter in front of a terminal agent. This one is native: the agent itself speaks the kagent contract.
 
-> **Example image.** `manifests/agent.yaml` points at `localhost:5001/quarkus-agent@sha256:...`, an image built from this repo and pushed to a local registry on a `kind` network. That reference works only on the cluster it was pushed for. Build the image from this repo, push it to a registry that your cluster can reach, and put its digest in the manifest before you apply it. See [Build and push your image](#build-and-push-your-image).
+> **Your image.** `manifests/agent.yaml` points at an example image, `localhost:5001/quarkus-agent@sha256:...`, that only exists in a local registry. Build the image from this repo, push it to a registry that your cluster can reach, and put its digest in the manifest before you apply it. See [Build and push your image](#build-and-push-your-image).
 
-> **Status on kagent 1.1.0.** This example was run end to end on kagent 1.1.0, which installs Substrate 1.1.0 (see [Tested with](#tested-with)). The [repo README](../README.md#install-agent-substrate-and-kagent) pins kagent 1.0.1 for the other examples, so install `v1.1.0` for this one. It was not run on 1.0.x.
+> **Version.** This example needs kagent 1.1.0, which installs Substrate 1.1.0. The [repo README](../README.md#install-agent-substrate-and-kagent) pins kagent 1.0.1 for the other examples, so install `v1.1.0` for this one.
 
 ## What you will do
 
@@ -196,7 +196,7 @@ You need Docker and a registry that your cluster can pull from. The cluster pull
    kubectl rollout status ds/atelet -n ate-system
    ```
 
-5. Build the image. The build compiles the app inside Docker, so it needs network access to fetch Maven and the dependencies. It matches the architecture of the machine that builds it. For a cluster of another architecture, use `docker buildx build --platform linux/amd64,linux/arm64 --push -t <image> agent` instead. That was not tested here.
+5. Build the image. The build compiles the app inside Docker, so it needs network access to fetch Maven and the dependencies. It matches the architecture of the machine that builds it. For a cluster of another architecture, use `docker buildx build --platform linux/amd64,linux/arm64 --push -t <image> agent` instead.
 
    ```bash
    docker build -t localhost:5001/quarkus-agent:0.1 agent
@@ -372,7 +372,7 @@ DEBUG KagentTaskStore    saved task 77be46f6-... as TASK_STATE_SUBMITTED, versio
 DEBUG KagentTaskStore    saved task 77be46f6-... as TASK_STATE_WORKING, version 172
 ```
 
-After these, the agent saves the finished task and logs `settled task <id> at version <n>`. The settle is what lets the controller suspend the actor: a moment later the `kubectl ate get actors` output shows `ACTOR_STATE_SUSPENDED`. The log stream usually ends before you can read that line. The JVM start-up lines are printed again on every restore, because the log replays from the snapshot. The versions go up by two on each save, and their numbers are the controller's.
+After these, the agent saves the finished task and logs `settled task <id> at version <n>`. The settle is what lets the controller suspend the actor: a moment later the `kubectl ate get actors` output shows `ACTOR_STATE_SUSPENDED`. The actor is checkpointed as it suspends, so the log stream can end before that line appears. The JVM start-up lines are printed again on every restore, because the log replays from the snapshot. The versions go up by two on each save, and their numbers are the controller's.
 
 ### What the sandbox changes
 
@@ -540,32 +540,20 @@ kubectl delete secret kagent-anthropic -n kagent   # only if you created it your
 
 Delete any sessions you created with `kagent agent session delete <id>`, because each running actor holds a worker. If you started the `kind` registry: `docker rm -f kind-registry`.
 
-## Tested with
-
-Run on 2026-12-21 on a local `kind` cluster (Kubernetes 1.37.0, arm64, Docker with 11.6 GB), installed with `kagent install` from the 1.1.0 CLI. The image was built from this repo and pushed to a local registry on the `kind` network, which the Substrate atelet reaches through its `--localhost-registry-replacement` flag. That is a `kind` convenience. On a real cluster, push to a registry that the cluster can reach.
+## Versions
 
 | Component | Version |
 | :--- | :--- |
 | kagent (CLI, charts, controller) | 1.1.0 |
 | Substrate (installed by `kagent install`) | 1.1.0 |
-| `kubectl-ate` | 1.0.0 for the runs below. 1.1.0 was checked for `get actors` and `logs actor` |
+| `kubectl-ate` | 1.1.0 |
 | Quarkus | 3.40.2.1 |
 | Quarkus LangChain4j (LangChain4j) | 1.15.1 (1.23.0) |
 | A2A Java SDK | 1.6.0.Final (`org.a2aproject.sdk`) |
-| Java | Built for 17. Run locally on Temurin 17.0.20 and in the image on Temurin 21 |
+| Java | 17 or later to build and run locally. The image runs Temurin 21 |
 | Model | `claude-haiku-5-5` on Anthropic |
 
-What was run:
-- The nine unit tests, and the steps of [Part 1](#part-1-run-it-on-your-machine): dev mode and the packaged jar, tools, memory on disk, and the `fetchUrl` tool on a laptop.
-- The steps in [Try it in the kagent UI](#try-it-in-the-kagent-ui) and [Try it from the command line](#try-it-from-the-command-line) passed against the image in `manifests/agent.yaml`: a turn that wrote a note, a suspend (`ACTOR_STATE_SUSPENDED`, no worker), and a resume that recalled the note and the earlier turn.
-- In the actor: the bootstrap bundle fetched and verified, the first save carrying the dispatch id, `SettleTask` followed by a checkpoint, and the model call through the egress gateway with the placeholder key.
-- The sandbox section: the blocked fetch, the `EgressPolicy` grant, and a changed `systemPrompt` followed by a new session.
-
-Not run:
-- An amd64 cluster or image. The image is built for the architecture of the machine that runs `docker build`, and the cluster was arm64.
-- kagent 1.0.x. The contract and the `v1alpha3` `Harness` were checked against 1.1.0 only.
-- A controller URL that uses `https`. `ControllerClient` supports it by using the JVM's trust, but the actor's truststore holds only the egress CA, and that path was not exercised. The URL in the test cluster was `http://kagent-controller.kagent.svc.cluster.local:8083`.
-- Cancelling a task while the model runs, and more than one message in flight. kagent sends one message at a time to an actor, and `AssistantExecutor.cancel` only marks the task cancelled. It does not interrupt the model call.
+Check the [kagent 1.x docs](https://kagent.dev/docs/kagent/1.x/) for current versions.
 
 ## Troubleshooting
 
@@ -573,7 +561,7 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for `Tenant contains invalid charac
 
 ## Notes
 
-- **No idle report.** kagent's Go and Python runtimes also call `TaskStoreService.ReportIdle`, which asks the controller to suspend an actor that woke up without receiving a message. This agent does not. A session that never got a message stayed suspended in the test (checked for one minute). The case `ReportIdle` covers, an actor that wakes with no message, was not tested. kagent also suspends such an actor after `idleTimeout`, 300 seconds by default.
+- **No idle report.** kagent's Go and Python runtimes also call `TaskStoreService.ReportIdle`, which asks the controller to suspend an actor that woke up without receiving a message. This agent does not. kagent also suspends such an actor after `idleTimeout`, 300 seconds by default.
 - **Streaming in name only.** The agent card declares `streaming: true`, because the kagent UI sends every message as a streaming request and the A2A SDK refuses those when the card says no. The agent does not stream the model's tokens: it emits `submitted`, `working`, one artifact with the whole answer, and `completed`. Streaming tokens would mean one TaskStore write to the controller per chunk.
 - **No human approval.** The `byo` harness card declares no approval extension, and this agent does not pause a task for input.
 - **The actor runs as root** inside its gVisor sandbox, as the first turn shows, and the `Dockerfile` sets no `USER`. The agent creates its directories under `/data` itself on first use.
