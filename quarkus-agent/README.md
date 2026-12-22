@@ -16,7 +16,7 @@ kagent has built-in runtimes for Go, Python, Claude Code, and Codex. A Java agen
 
 ## How it works
 
-The agent is one LangChain4j AI service with four tools (`AgentTools`): write, read, and list files in a workspace, describe where it runs, and fetch a URL. Nothing in it knows about kagent. Around it sit the pieces that make it a kagent agent.
+The agent is one LangChain4j AI service with five tools (`AgentTools`): write, read, and list files in a workspace, describe where it runs, and fetch a URL. Nothing in it knows about kagent. Around it sit the pieces that make it a kagent agent.
 
 ```mermaid
 flowchart LR
