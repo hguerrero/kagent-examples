@@ -6,7 +6,7 @@ kagent has built-in runtimes for Go, Python, Claude Code, and Codex. A Java agen
 
 > **Your image.** `manifests/agent.yaml` points at an example image, `localhost:5001/quarkus-agent@sha256:...`, that only exists in a local registry. Build the image from this repo, push it to a registry that your cluster can reach, and put its digest in the manifest before you apply it. See [Build and push your image](#build-and-push-your-image).
 
-> **Version.** This example needs kagent 1.1.0, which installs Substrate 1.1.0. The [repo README](../README.md#install-agent-substrate-and-kagent) pins kagent 1.0.1 for the other examples, so install `v1.1.0` for this one.
+> **Version.** This example needs kagent 1.1.0, which installs Substrate 1.1.0. The [repo README](../README.md#install-agent-substrate-and-kagent) pins kagent 1.0.1 for the other examples, so do not use its pinned `--version v1.0.1` command here. Install 1.1.0 instead, as [Prerequisites](#prerequisites) describes.
 
 ## What you will do
 
@@ -65,7 +65,7 @@ The example has two folders. `agent/` holds the Java code and everything needed 
 ## Prerequisites
 
 - **To run it locally:** Java 17 or later, `curl`, `jq`, and an [Anthropic API key](https://console.anthropic.com/). You do not need to install Maven: the project carries the Maven wrapper.
-- **To run it in a sandbox:** the base setup from the [repo README](../README.md#prerequisites), with kagent `v1.1.0` (see the status note above). That means a cluster with Agent Substrate and kagent installed, plus `kubectl`, the `kagent` CLI, `kubectl-ate`, and `jq`. You also need Docker and a registry the cluster can pull from. The `kubectl-ate` plugin for Substrate `v1.1.0` is at `https://github.com/kagent-dev/substrate/releases/download/v1.1.0/kubectl-ate-<os>-<arch>`.
+- **To run it in a sandbox:** a Kubernetes cluster at version 1.37 or later with kagent and Agent Substrate installed, plus `kubectl`, the `kagent` CLI, `kubectl-ate`, and `jq`. The kagent [Quickstart](https://kagent.dev/docs/kagent/latest/quickstart/) installs kagent and Agent Substrate together with `kagent install`, and shows how to create a local `kind` cluster at 1.37. Use the Anthropic provider, then run `kagent version` and check that it reports `1.1.0`. For the install options, see [Advanced Install](https://kagent.dev/docs/kagent/latest/setup/installation/). The [repo README](../README.md#prerequisites) lists the base setup that the Substrate examples share. You also need Docker and a registry the cluster can pull from. The `kubectl-ate` plugin for Substrate `v1.1.0` is at `https://github.com/kagent-dev/substrate/releases/download/v1.1.0/kubectl-ate-<os>-<arch>`.
 
 kagent 1.x gives every actor 1 CPU and 1 GiB by default. This agent runs inside that with `-XX:MaxRAMPercentage=60`, which leaves the rest of the memory for the JVM's own needs.
 
@@ -170,7 +170,9 @@ Run the commands of this part from the `quarkus-agent` directory, one level abov
 
 You need Docker and a registry that your cluster can pull from. The cluster pulls the image itself, so a local image will not work, and Substrate pins images by digest, so a tag will not work either.
 
-**On a real cluster**, use a registry the cluster can reach, such as Docker Hub or GHCR, and skip to step 5. **On a `kind` cluster**, a throwaway registry is the quickest way (steps 1 to 4).
+These steps use a throwaway registry on your machine that a `kind` cluster can reach (steps 1 to 4). It is the quickest way to try the example, and you can use any registry that your cluster can reach instead: a public one such as quay.io, Docker Hub or GHCR, or a private one. A private registry works when the Substrate Workers have the credentials to pull from it. The `imagePullSecrets` setting in [Tune Agent Substrate](https://kagent.dev/docs/kagent/latest/operations/tune-agent-substrate/) covers that.
+
+With your own registry, skip steps 1 to 4. In steps 5 to 7, use your own image name instead of `localhost:5001/quarkus-agent:0.1`, such as `quay.io/<your-org>/quarkus-agent:0.1`, and run `docker login` first if the registry needs it.
 
 1. Run a registry on your machine:
 
@@ -214,11 +216,11 @@ You need Docker and a registry that your cluster can pull from. The cluster pull
    docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/quarkus-agent:0.1
    ```
 
-8. Put the printed `<registry>/quarkus-agent@sha256:...` reference in the `workload.image` field of `manifests/agent.yaml`.
+8. Put the printed `<registry>/quarkus-agent@sha256:...` reference in the `workload.image` field of `manifests/agent.yaml`. This step is required. The file points at an example image that exists only in a local registry, and the digest of your own build is different.
 
 ### Deploy the agent
 
-1. Create the Secret with your key. If you installed kagent with `providers.default=anthropic`, the Secret already exists and you can skip this step:
+1. Create the Secret with your key. If you installed kagent with the Anthropic provider, a Secret with this name may already exist. Check with `kubectl get secret kagent-anthropic -n kagent`, and skip this step if it is there:
 
    ```bash
    kubectl create secret generic kagent-anthropic -n kagent --from-literal ANTHROPIC_API_KEY=<your Anthropic key>
