@@ -1,0 +1,22 @@
+# The environment every sandbox of the agent starts from. Creating it does not allocate a
+# sandbox: the controller prepares it once (it starts the image and takes a golden snapshot),
+# and each sandbox the agent creates is a restore from that snapshot.
+apiVersion: api.kagent.dev/v1alpha3
+kind: SandboxTemplate
+metadata:
+  name: python-data
+  namespace: kagent
+spec:
+  workload:
+    # Example only: an image pushed to a local registry on the kind network. Build and push your
+    # own from sandbox-image/ and replace this digest (see the README). The digest is required.
+    image: localhost:5001/python-data@sha256:e600bb6e1291760596409861d4d829094952bdf0b8bf631b3a966a9503bbbe82
+  env:
+  - name: LANG
+    value: C.UTF-8
+  substrate:
+    workerPoolRef:
+      name: kagent-default
+    snapshotPolicy:
+      location: s3://ate-snapshots/kagent/
+  # No egressPolicyRefs: the sandbox cannot reach any network, and that is the point.
