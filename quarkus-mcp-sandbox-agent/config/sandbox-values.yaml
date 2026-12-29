@@ -1,0 +1,11 @@
+# Helm values that turn on sandboxes. The chart has no default guest image, so a SandboxTemplate
+# does not become Ready until this is set. This is the image the kagent docs publish, pinned by
+# digest. Check the digest against the release you installed:
+#   https://kagent.dev/docs/kagent/latest/features/sandboxes/templates/
+config:
+  sandboxes:
+    guestImage: ghcr.io/kagent-dev/kagent/sandbox-guest@sha256:fd736fb766ca9f3cd13084353743fb49050881e464fe3f80aa715fdab6a6a769
+    cpu: "1"
+    memory: 1Gi
+    defaultTtl: 3600s
+    maxTtl: 86400s
